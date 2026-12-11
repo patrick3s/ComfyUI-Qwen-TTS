@@ -49,3 +49,42 @@ def install() -> None:
         return model
 
     Qwen3TTSModel.from_pretrained = classmethod(from_pretrained_fixed)
+
+    _install_cache_rename(modeling_module)
+
+
+def _install_cache_rename(modeling_module) -> None:
+    """transformers >= 5.24: generate() passes the KV cache as `cache=` and reads
+    it back from outputs["cache"]; the vendored models still use
+    `past_key_values`, so the cache was silently dropped and every step ran
+    without context (noise instead of speech). Translate both directions."""
+    import functools
+    import inspect
+    from transformers.generation.utils import GenerationMixin
+
+    params = inspect.signature(GenerationMixin.prepare_inputs_for_generation).parameters
+    if "cache" not in params:
+        return  # older naming (<= 5.23): nothing to do
+
+    for name in ("Qwen3TTSTalkerForConditionalGeneration",
+                 "Qwen3TTSTalkerCodePredictorModelForConditionalGeneration"):
+        cls = getattr(modeling_module, name, None)
+        if cls is None or getattr(cls.forward, "_cache_rename", False):
+            continue
+
+        def make(orig_forward):
+            @functools.wraps(orig_forward)
+            def forward(self, *args, **kwargs):
+                if "cache" in kwargs:
+                    cache = kwargs.pop("cache")
+                    if kwargs.get("past_key_values") is None:
+                        kwargs["past_key_values"] = cache
+                out = orig_forward(self, *args, **kwargs)
+                pkv = getattr(out, "past_key_values", None)
+                if pkv is not None:
+                    out["cache"] = pkv
+                return out
+            forward._cache_rename = True
+            return forward
+
+        cls.forward = make(cls.forward)

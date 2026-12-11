@@ -85,6 +85,10 @@ class Qwen3TTSTokenizer:
         AutoModel.register(Qwen3TTSTokenizerV2Config, Qwen3TTSTokenizerV2Model)
 
         inst.feature_extractor = AutoFeatureExtractor.from_pretrained(pretrained_model_name_or_path)
+        # transformers 5: Qwen3TTSModel.from_pretrained forwards the AutoModel-internal
+        # _from_auto/_from_pipeline flags here; AutoModel sets them again -> duplicate kwarg.
+        for _k in ("_from_auto", "_from_pipeline"):
+            kwargs.pop(_k, None)
         inst.model = AutoModel.from_pretrained(pretrained_model_name_or_path, **kwargs)
         inst.config = inst.model.config
 
